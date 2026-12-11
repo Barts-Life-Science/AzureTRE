@@ -14,7 +14,7 @@
 # map are valid. Current keys:
 #     INSTALL_UI, SHARED_STORAGE_ACCESS, STORAGE_ACCOUNT_NAME,
 #     STORAGE_ACCOUNT_KEY, HTTP_ENDPOINT, FILESHARE_NAME, NEXUS_PROXY_URL,
-#     CONDA_CONFIG, VM_USER
+#     CONDA_CONFIG, VM_USER, OWNER_ID
 #
 # Any OTHER dollar-brace (or percent-brace) token makes Terraform FAIL the
 # render with "vars map does not contain key ...". You therefore CANNOT invent
@@ -76,6 +76,33 @@ apt-get update -y || /bin/true # TODO Microsoft repos aren't signed properly, th
 rm -f /etc/apt/sources.list.d/* # Again, because of VS Code
 apt install -y software-properties-common apt-transport-https wget dirmngr gdebi-core
 # apt-get update || true
+
+## Per-user UID (PharosAI-BH#147): move the VM user from UID/GID 1000 to one
+## derived from the owner's Entra object ID, so files and Slurm jobs show who
+## made them. Formula: 2000000000 + (first 8 hex of sha256(lower(OID))) mod 1e8.
+## On failure the user stays on 1000 and the rest of the setup carries on.
+echo "init_vm.sh: Per-user UID"
+oid=$(printf '%s' "${OWNER_ID}" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')
+oldUid=$(id -u "${VM_USER}")
+oldGid=$(id -g "${VM_USER}")
+if [[ "$oid" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then
+  h=$(printf '%s' "$oid" | sha256sum | cut -c1-8)
+  newUid=$((2000000000 + 16#$h % 100000000))
+  if [ "$oldUid" = "$newUid" ]; then
+    echo "init_vm.sh: UID already $newUid"
+  elif getent passwd "$newUid" >/dev/null || getent group "$newUid" >/dev/null; then
+    echo "init_vm.sh: ERROR: UID/GID $newUid already in use; staying on $oldUid" >&2
+  elif groupmod -g "$newUid" "${VM_USER}" && usermod -u "$newUid" "${VM_USER}"; then
+    # usermod moves the home directory's owner; this also moves its group and the mail spool.
+    find "/home/${VM_USER}" "/var/mail/${VM_USER}" -xdev \( -uid "$oldUid" -o -gid "$oldGid" \) \
+      -exec chown -h "$newUid:$newUid" {} + 2>/dev/null || true
+    echo "init_vm.sh: ${VM_USER} moved from UID $oldUid to $newUid"
+  else
+    echo "init_vm.sh: ERROR: could not move ${VM_USER} to UID $newUid; now UID $(id -u "${VM_USER}") GID $(id -g "${VM_USER}")" >&2
+  fi
+else
+  echo "init_vm.sh: WARNING: owner ID is not a GUID; ${VM_USER} stays on UID $oldUid" >&2
+fi
 
 ## Desktop
 if [ "$VERSION_ID" == "24.04" ]; then
@@ -149,7 +176,7 @@ if [ "${SHARED_STORAGE_ACCESS}" -eq 1 ]; then
   # noauto: boot does not block on the share. The unit below mounts it once the
   # private endpoint answers, which can lag the VM's network by a few seconds.
   if ! grep -q " $mntRoot cifs " /etc/fstab; then
-    echo "$smbPath $mntRoot cifs rw,vers=default,dir_mode=0777,file_mode=0777,uid=1000,gid=1000,credentials=$smbCredentialFile,noauto,_netdev,nofail 0 0" | tee -a /etc/fstab >/dev/null
+    echo "$smbPath $mntRoot cifs rw,vers=default,dir_mode=0777,file_mode=0777,uid=$(id -u "${VM_USER}"),gid=$(id -g "${VM_USER}"),credentials=$smbCredentialFile,noauto,_netdev,nofail 0 0" | tee -a /etc/fstab >/dev/null
   fi
 
   cat > /usr/local/sbin/shared-storage-mount.sh <<'SCRIPT'
@@ -253,7 +280,7 @@ systemctl restart docker
 # helper on login, as the user, once the session is up.
 echo "init_vm.sh: desktop metadata"
 
-# NOTE: this file is rendered by Terraform's template_file, so ${...} is a template var
+# NOTE: this file is rendered by Terraform's template_file, so dollar-brace is a template var
 # (only keys in the vars map are valid). ${VM_USER} is a real var and is substituted here
 # at deploy time. The helper below uses only bare $HOME/$f so Terraform leaves it alone
 # and it evaluates at login inside the user session.
