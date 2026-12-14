@@ -92,13 +92,21 @@ if [[ "$oid" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]
     echo "init_vm.sh: UID already $newUid"
   elif getent passwd "$newUid" >/dev/null || getent group "$newUid" >/dev/null; then
     echo "init_vm.sh: ERROR: UID/GID $newUid already in use; staying on $oldUid" >&2
-  elif groupmod -g "$newUid" "${VM_USER}" && usermod -u "$newUid" "${VM_USER}"; then
+  elif ! groupmod -g "$newUid" "${VM_USER}"; then
+    echo "init_vm.sh: ERROR: could not move ${VM_USER}'s group to GID $newUid; staying on $oldUid" >&2
+  elif ! usermod -u "$newUid" "${VM_USER}"; then
+    groupmod -g "$oldGid" "${VM_USER}" || true
+    echo "init_vm.sh: ERROR: could not move ${VM_USER} to UID $newUid; now UID $(id -u "${VM_USER}") GID $(id -g "${VM_USER}")" >&2
+  else
     # usermod moves the home directory's owner; this also moves its group and the mail spool.
     find "/home/${VM_USER}" "/var/mail/${VM_USER}" -xdev \( -uid "$oldUid" -o -gid "$oldGid" \) \
       -exec chown -h "$newUid:$newUid" {} + 2>/dev/null || true
-    echo "init_vm.sh: ${VM_USER} moved from UID $oldUid to $newUid"
-  else
-    echo "init_vm.sh: ERROR: could not move ${VM_USER} to UID $newUid; now UID $(id -u "${VM_USER}") GID $(id -g "${VM_USER}")" >&2
+    left=$(find "/home/${VM_USER}" "/var/mail/${VM_USER}" -xdev \( -uid "$oldUid" -o -gid "$oldGid" \) 2>/dev/null | wc -l)
+    if [ "$left" -eq 0 ]; then
+      echo "init_vm.sh: ${VM_USER} moved from UID $oldUid to $newUid"
+    else
+      echo "init_vm.sh: ERROR: ${VM_USER} is UID $newUid but $left files in its home or mail spool are still on $oldUid" >&2
+    fi
   fi
 else
   echo "init_vm.sh: WARNING: owner ID is not a GUID; ${VM_USER} stays on UID $oldUid" >&2
