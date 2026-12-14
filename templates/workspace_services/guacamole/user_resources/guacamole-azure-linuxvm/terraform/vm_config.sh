@@ -98,7 +98,7 @@ if [[ "$oid" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]
     groupmod -g "$oldGid" "${VM_USER}" || true
     echo "init_vm.sh: ERROR: could not move ${VM_USER} to UID $newUid; now UID $(id -u "${VM_USER}") GID $(id -g "${VM_USER}")" >&2
   else
-    # usermod moves the home directory's owner; this also moves its group and the mail spool.
+    # usermod -u moves the UID on home files and the mail spool; the find below moves their GID and catches anything usermod missed.
     find "/home/${VM_USER}" "/var/mail/${VM_USER}" -xdev \( -uid "$oldUid" -o -gid "$oldGid" \) \
       -exec chown -h "$newUid:$newUid" {} + 2>/dev/null || true
     left=$(find "/home/${VM_USER}" "/var/mail/${VM_USER}" -xdev \( -uid "$oldUid" -o -gid "$oldGid" \) 2>/dev/null | wc -l)
