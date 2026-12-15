@@ -80,15 +80,22 @@ apt install -y software-properties-common apt-transport-https wget dirmngr gdebi
 ## Per-user UID: move the VM user from UID/GID 1000 to one
 ## derived from the owner's Entra object ID, so files and Slurm jobs show who
 ## made them. Formula: 2000000000 + (first 8 hex of sha256(lower(OID))) mod 1e8.
-## On failure the user stays on 1000 and the rest of the setup carries on.
+## On failure the user stays on 1000 and the rest of the setup carries on: errexit
+## and pipefail are off inside this block and restored after it.
+prevOpts=$(set +o)
+set +o errexit +o pipefail
 echo "init_vm.sh: Per-user UID"
 oid=$(printf '%s' "${OWNER_ID}" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')
 oldUid=$(id -u "${VM_USER}")
 oldGid=$(id -g "${VM_USER}")
 if [[ "$oid" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then
   h=$(printf '%s' "$oid" | sha256sum | cut -c1-8)
-  newUid=$((2000000000 + 16#$h % 100000000))
-  if [ "$oldUid" = "$newUid" ]; then
+  newUid=""
+  # An arithmetic error stops bash even with errexit off, so only use h when it is 8 hex digits.
+  if [[ "$h" =~ ^[0-9a-f]{8}$ ]]; then newUid=$((2000000000 + 16#$h % 100000000)); fi
+  if [ -z "$newUid" ]; then
+    echo "init_vm.sh: ERROR: could not hash the owner ID; ${VM_USER} stays on UID $oldUid" >&2
+  elif [ "$oldUid" = "$newUid" ]; then
     echo "init_vm.sh: UID already $newUid"
   elif getent passwd "$newUid" >/dev/null || getent group "$newUid" >/dev/null; then
     echo "init_vm.sh: ERROR: UID/GID $newUid already in use; staying on $oldUid" >&2
@@ -111,6 +118,7 @@ if [[ "$oid" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]
 else
   echo "init_vm.sh: WARNING: owner ID is not a GUID; ${VM_USER} stays on UID $oldUid" >&2
 fi
+eval "$prevOpts"
 
 ## Desktop
 if [ "$VERSION_ID" == "24.04" ]; then
