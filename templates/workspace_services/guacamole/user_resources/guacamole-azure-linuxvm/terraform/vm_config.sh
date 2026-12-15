@@ -101,7 +101,7 @@ if [[ "$oid" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]
     # usermod -u moves the UID on home files and the mail spool; the find below moves their GID and catches anything usermod missed.
     find "/home/${VM_USER}" "/var/mail/${VM_USER}" -xdev \( -uid "$oldUid" -o -gid "$oldGid" \) \
       -exec chown -h "$newUid:$newUid" {} + 2>/dev/null || true
-    left=$(find "/home/${VM_USER}" "/var/mail/${VM_USER}" -xdev \( -uid "$oldUid" -o -gid "$oldGid" \) 2>/dev/null | wc -l)
+    left=$(find "/home/${VM_USER}" "/var/mail/${VM_USER}" -xdev \( -uid "$oldUid" -o -gid "$oldGid" \) 2>/dev/null | wc -l) || true
     if [ "$left" -eq 0 ]; then
       echo "init_vm.sh: ${VM_USER} moved from UID $oldUid to $newUid"
     else
