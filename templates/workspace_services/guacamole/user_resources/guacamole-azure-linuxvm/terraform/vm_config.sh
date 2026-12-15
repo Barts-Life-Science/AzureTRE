@@ -77,7 +77,7 @@ rm -f /etc/apt/sources.list.d/* # Again, because of VS Code
 apt install -y software-properties-common apt-transport-https wget dirmngr gdebi-core
 # apt-get update || true
 
-## Per-user UID (PharosAI-BH#147): move the VM user from UID/GID 1000 to one
+## Per-user UID: move the VM user from UID/GID 1000 to one
 ## derived from the owner's Entra object ID, so files and Slurm jobs show who
 ## made them. Formula: 2000000000 + (first 8 hex of sha256(lower(OID))) mod 1e8.
 ## On failure the user stays on 1000 and the rest of the setup carries on.
