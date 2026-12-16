@@ -14,7 +14,7 @@
 # map are valid. Current keys:
 #     INSTALL_UI, SHARED_STORAGE_ACCESS, STORAGE_ACCOUNT_NAME,
 #     STORAGE_ACCOUNT_KEY, HTTP_ENDPOINT, FILESHARE_NAME, NEXUS_PROXY_URL,
-#     CONDA_CONFIG, VM_USER
+#     CONDA_CONFIG, VM_USER, OWNER_ID
 #
 # Any OTHER dollar-brace (or percent-brace) token makes Terraform FAIL the
 # render with "vars map does not contain key ...". You therefore CANNOT invent
@@ -76,6 +76,49 @@ apt-get update -y || /bin/true # TODO Microsoft repos aren't signed properly, th
 rm -f /etc/apt/sources.list.d/* # Again, because of VS Code
 apt install -y software-properties-common apt-transport-https wget dirmngr gdebi-core
 # apt-get update || true
+
+## Per-user UID: move the VM user from UID/GID 1000 to one
+## derived from the owner's Entra object ID, so files and Slurm jobs show who
+## made them. Formula: 2000000000 + (first 8 hex of sha256(lower(OID))) mod 1e8.
+## On failure the user stays on 1000 and the rest of the setup carries on: errexit,
+## pipefail and nounset are off inside this block and restored after it.
+prevOpts=$(set +o)
+set +o errexit +o pipefail +o nounset
+echo "init_vm.sh: Per-user UID"
+oid=$(printf '%s' "${OWNER_ID}" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')
+oldUid=$(id -u "${VM_USER}")
+oldGid=$(id -g "${VM_USER}")
+if [[ "$oid" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then
+  h=$(printf '%s' "$oid" | sha256sum | cut -c1-8)
+  newUid=""
+  # An arithmetic error stops bash even with errexit off, so only use h when it is 8 hex digits.
+  if [[ "$h" =~ ^[0-9a-f]{8}$ ]]; then newUid=$((2000000000 + 16#$h % 100000000)); fi
+  if [ -z "$newUid" ]; then
+    echo "init_vm.sh: ERROR: could not hash the owner ID; ${VM_USER} stays on UID $oldUid" >&2
+  elif [ "$oldUid" = "$newUid" ]; then
+    echo "init_vm.sh: UID already $newUid"
+  elif getent passwd "$newUid" >/dev/null || getent group "$newUid" >/dev/null; then
+    echo "init_vm.sh: ERROR: UID/GID $newUid already in use; staying on $oldUid" >&2
+  elif ! groupmod -g "$newUid" "${VM_USER}"; then
+    echo "init_vm.sh: ERROR: could not move ${VM_USER}'s group to GID $newUid; staying on $oldUid" >&2
+  elif ! usermod -u "$newUid" "${VM_USER}"; then
+    groupmod -g "$oldGid" "${VM_USER}" || true
+    echo "init_vm.sh: ERROR: could not move ${VM_USER} to UID $newUid; now UID $(id -u "${VM_USER}") GID $(id -g "${VM_USER}")" >&2
+  else
+    # usermod -u moves the UID on home files and the mail spool; the find below moves their GID and catches anything usermod missed.
+    find "/home/${VM_USER}" "/var/mail/${VM_USER}" -xdev \( -uid "$oldUid" -o -gid "$oldGid" \) \
+      -exec chown -h "$newUid:$newUid" {} + 2>/dev/null || true
+    left=$(find "/home/${VM_USER}" "/var/mail/${VM_USER}" -xdev \( -uid "$oldUid" -o -gid "$oldGid" \) 2>/dev/null | wc -l) || true
+    if [ "$left" -eq 0 ]; then
+      echo "init_vm.sh: ${VM_USER} moved from UID $oldUid to $newUid"
+    else
+      echo "init_vm.sh: ERROR: ${VM_USER} is UID $newUid but $left files in its home or mail spool are still on $oldUid" >&2
+    fi
+  fi
+else
+  echo "init_vm.sh: WARNING: owner ID is not a GUID; ${VM_USER} stays on UID $oldUid" >&2
+fi
+eval "$prevOpts"
 
 ## Desktop
 if [ "$VERSION_ID" == "24.04" ]; then
@@ -146,8 +189,44 @@ if [ "${SHARED_STORAGE_ACCESS}" -eq 1 ]; then
   # Change permissions on the credential file so only root can read or modify the password file.
   chmod 600 "$smbCredentialFile"
 
-  echo "$smbPath $mntRoot cifs rw,vers=default,dir_mode=0777,file_mode=0777,uid=1000,gid=1000,credentials=$smbCredentialFile 0 0" | tee -a /etc/fstab >/dev/null
-  mount $mntRoot
+  # noauto: boot does not block on the share. The unit below mounts it once the
+  # private endpoint answers, which can lag the VM's network by a few seconds.
+  if ! grep -q " $mntRoot cifs " /etc/fstab; then
+    echo "$smbPath $mntRoot cifs rw,vers=default,dir_mode=0777,file_mode=0777,uid=$(id -u "${VM_USER}"),gid=$(id -g "${VM_USER}"),credentials=$smbCredentialFile,noauto,_netdev,nofail 0 0" | tee -a /etc/fstab >/dev/null
+  fi
+
+  cat > /usr/local/sbin/shared-storage-mount.sh <<'SCRIPT'
+#!/bin/bash
+# Wait until the share answers on port 445 (5 tries, 2/4/8/16 s between them), then mount.
+H=$(awk '$2=="/shared-storage"{print $1; exit}' /etc/fstab | sed -E 's#^//([^/]+)/.*#\1#')
+if [ -z "$H" ]; then echo "no /shared-storage entry in /etc/fstab"; exit 1; fi
+d=2; i=1
+while [ $i -le 5 ]; do
+  if timeout 3 bash -c "</dev/tcp/$H/445" 2>/dev/null; then echo "port 445 answered on attempt $i"; break; fi
+  echo "port 445 not answering (attempt $i)"; [ $i -lt 5 ] && sleep $d; d=$((d*2)); i=$((i+1))
+done
+mountpoint -q /shared-storage && { echo "already mounted"; exit 0; }
+if mount /shared-storage; then echo "mounted"; exit 0; fi
+echo "mount failed"; exit 1
+SCRIPT
+  chmod 0755 /usr/local/sbin/shared-storage-mount.sh
+
+  cat > /etc/systemd/system/shared-storage-mount.service <<'UNIT'
+[Unit]
+Description=Mount /shared-storage once the share answers on port 445
+Wants=network-online.target
+After=network-online.target
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=120
+ExecStart=/usr/local/sbin/shared-storage-mount.sh
+[Install]
+WantedBy=multi-user.target
+UNIT
+  systemctl daemon-reload
+  systemctl enable shared-storage-mount.service
+  systemctl start shared-storage-mount.service || echo "init_vm.sh: shared storage not mounted yet; it retries at next boot"
 fi
 
 ## Python 3.8 and Jupyter
@@ -206,6 +285,11 @@ apt-get install -y docker-ce
 jq -n --arg proxy "${NEXUS_PROXY_URL}:8083" '{"registry-mirrors": [$proxy]}' > /etc/docker/daemon.json
 systemctl daemon-reload
 systemctl restart docker
+# AzureTRE#313: the workspace user must be in the docker group to run docker without sudo.
+# Takes effect at the user's next login (group membership is read at session start).
+# errexit is off on Ubuntu 24.04 in this script (upstream debugging choice above), so
+# report a failure here explicitly rather than passing it silently.
+usermod -aG docker "${VM_USER}" || echo "ERROR: could not add ${VM_USER} to the docker group" >&2
 
 
 # Application desktop launcher metadata.
@@ -217,7 +301,7 @@ systemctl restart docker
 # helper on login, as the user, once the session is up.
 echo "init_vm.sh: desktop metadata"
 
-# NOTE: this file is rendered by Terraform's template_file, so ${...} is a template var
+# NOTE: this file is rendered by Terraform's template_file, so dollar-brace is a template var
 # (only keys in the vars map are valid). ${VM_USER} is a real var and is substituted here
 # at deploy time. The helper below uses only bare $HOME/$f so Terraform leaves it alone
 # and it evaluates at login inside the user session.
