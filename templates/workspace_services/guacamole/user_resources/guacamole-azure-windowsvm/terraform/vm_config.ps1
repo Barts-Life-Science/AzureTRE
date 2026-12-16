@@ -135,13 +135,3 @@ local({
 $RConfig | Out-File -Encoding Ascii -FilePath $RProfilePath
 [System.Environment]::SetEnvironmentVariable("R_PROFILE", $RProfilePath, [System.EnvironmentVariableTarget]::Machine)
 [System.Environment]::SetEnvironmentVariable("NEXUS_PROXY_URL", "${nexus_proxy_url}", [System.EnvironmentVariableTarget]::Machine)
-
-#
-# TODO: This is probably obsolete
-# The new 2025-03 images have a conda config that doesn't get cleaned up. Do that here.
-# Turn off error handling since I don't know how this will work in older images. For
-# the same reason, put it at the end of the script.
-# $ErrorActionPreference = "Continue"
-# conda config --remove channels https://repo.anaconda.com/pkgs/main --system
-# conda config --remove channels https://repo.anaconda.com/pkgs/r --system
-# conda config --remove channels https://repo.anaconda.com/pkgs/msys2 --system
