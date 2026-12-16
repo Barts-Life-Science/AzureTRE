@@ -4680,6 +4680,10 @@
 <td>security.ubuntu.com</td>
 <td>Enables Nexus to "proxy" apt packages to use inside of workspaces.</td>
 </tr>
+<tr>
+<td>developer.download.nvidia.com</td>
+<td>Enables Nexus to "proxy" NVIDIA's CUDA apt repositories and the cuda-keyring package.</td>
+</tr>
 </tbody>
 </table>
 <h2 id="current-repos">Current Repos</h2>
@@ -4791,6 +4795,13 @@
 <td>[https://packages.microsoft.com/keys/]</td>
 <td><code>https://nexus-{TRE_ID}.{LOCATION}.cloudapp.azure.com/repository/microsoft-keys</code></td>
 <td>Provide access to Microsoft keys</td>
+</tr>
+<tr>
+<td>NVIDIA CUDA</td>
+<td>raw</td>
+<td>[https://developer.download.nvidia.com/compute/cuda/repos/]</td>
+<td><code>https://nexus-{TRE_ID}.{LOCATION}.cloudapp.azure.com/repository/nvidia-cuda</code></td>
+<td>NVIDIA's CUDA apt repositories (flat, per Ubuntu release) and the cuda-keyring package, for installing the CUDA toolkit on A100/H100 VMs</td>
 </tr>
 <tr>
 <td>Microsoft Yum</td>
