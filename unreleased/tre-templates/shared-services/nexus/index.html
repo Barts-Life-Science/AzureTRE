@@ -4657,12 +4657,8 @@
 <td>Enables Nexus to "proxy" python packages to use inside of workspaces.</td>
 </tr>
 <tr>
-<td>repo.anaconda.com</td>
-<td>Enables Nexus to "proxy" conda packages to use inside of workspaces.</td>
-</tr>
-<tr>
 <td>conda.anaconda.org</td>
-<td>Enables Nexus to "proxy" additional conda packages to use inside of workspaces such as conda-forge.</td>
+<td>Enables Nexus to "proxy" conda packages (conda-forge, bioconda) to use inside of workspaces. Anaconda's own <code>defaults</code> repository (repo.anaconda.com) is not proxied: it needs a paid licence (TRE-CustomVMs#170).</td>
 </tr>
 <tr>
 <td>*.docker.com</td>
@@ -4704,13 +4700,6 @@
 <td>[https://pypi.org/]</td>
 <td><code>https://nexus-{TRE_ID}.{LOCATION}.cloudapp.azure.com/repository/pypi/</code></td>
 <td>Allow use of pip commands.</td>
-</tr>
-<tr>
-<td>Conda</td>
-<td>conda</td>
-<td>[https://repo.anaconda.com/pkgs]</td>
-<td><code>https://nexus-{TRE_ID}.{LOCATION}.cloudapp.azure.com/repository/conda-repo/</code></td>
-<td>Configure conda to have access to default conda packages.</td>
 </tr>
 <tr>
 <td>Conda Mirror</td>
