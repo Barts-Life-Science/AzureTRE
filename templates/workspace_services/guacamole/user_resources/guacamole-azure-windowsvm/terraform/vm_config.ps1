@@ -65,17 +65,19 @@ $Utf8NoBomEncoding = New-Object System.Text.UTF8Encoding $False
 ### Anaconda Config
 if( ${CondaConfig} -eq 1 )
 {
+  # TRE-CustomVMs#170: conda-forge only. Anaconda's "defaults" repository (repo.anaconda.com,
+  # Nexus conda-repo) needs a paid licence and is no longer offered. The 2026-12 images ship
+  # Miniforge (conda-forge base) at the old Miniconda prefix, so this keeps their channel.
   $CondaRc = @"
 channels:
-  - ${nexus_proxy_url}/repository/conda-repo/main/
-  - ${nexus_proxy_url}/repository/conda-mirror/main/
+  - conda-forge
 custom_channels:
   conda-forge: ${nexus_proxy_url}/repository/conda-mirror/
   bioconda: ${nexus_proxy_url}/repository/conda-mirror/
-  defaults: ${nexus_proxy_url}/repository/conda-mirror/
 "@
-  # Validated: the 2026-04 Windows images ship Miniconda at C:\Miniconda3, so its base
-  # .condarc lives here (conda info --base == C:\Miniconda3).
+  # The 2026-12 images install Miniforge at the old Miniconda prefix C:\Miniconda3
+  # (TRE-CustomVMs#170), and the 2026-04 images shipped Miniconda there, so the base
+  # .condarc lives at the same path for both (conda info --base == C:\Miniconda3).
   $CondaRc | Out-File -Encoding Ascii -FilePath "C:\Miniconda3\.condarc"
 }
 
@@ -133,13 +135,3 @@ local({
 $RConfig | Out-File -Encoding Ascii -FilePath $RProfilePath
 [System.Environment]::SetEnvironmentVariable("R_PROFILE", $RProfilePath, [System.EnvironmentVariableTarget]::Machine)
 [System.Environment]::SetEnvironmentVariable("NEXUS_PROXY_URL", "${nexus_proxy_url}", [System.EnvironmentVariableTarget]::Machine)
-
-#
-# TODO: This is probably obsolete
-# The new 2025-03 images have a conda config that doesn't get cleaned up. Do that here.
-# Turn off error handling since I don't know how this will work in older images. For
-# the same reason, put it at the end of the script.
-# $ErrorActionPreference = "Continue"
-# conda config --remove channels https://repo.anaconda.com/pkgs/main --system
-# conda config --remove channels https://repo.anaconda.com/pkgs/r --system
-# conda config --remove channels https://repo.anaconda.com/pkgs/msys2 --system
